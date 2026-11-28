@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Companion</title>
+<meta name="description" content="Your personal knowledge library that works offline.">
+<meta name="theme-color" content="#EEF1EC" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121A1D" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{
+  color-scheme: light;
+  --paper:#EEF1EC; --surface:#F9FBF7; --ink:#1B2A33; --muted:#5A6A70; --line:#D2DAD3;
+  --accent:#2F5D62; --accent-ink:#FFFFFF; --mark:#F7D650; --mark-ink:#1B2A33; --danger:#A33A2B;
+  --serif: "Noto Serif", Georgia, "Times New Roman", serif;
+  --sans: system-ui, "Roboto", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  box-sizing:border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme: dark;
+    --paper:#121A1D; --surface:#1A2529; --ink:#E3EAE6; --muted:#93A4A6; --line:#2B393D;
+    --accent:#86BDB5; --accent-ink:#0E1618; --mark:#E9C94A; --mark-ink:#121A1D; --danger:#E58B7C;
+  }
+}
+*,*::before,*::after{box-sizing:inherit}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;min-height:100%;background:var(--paper);color:var(--ink);font:16px/1.5 var(--sans);-webkit-text-size-adjust:100%;padding-bottom:calc(72px + env(safe-area-inset-bottom,0px))}
+button,input,textarea,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.wrap{max-width:680px;margin:0 auto;padding:0 18px}
+.hidden{display:none !important}
+
+/* Top bar */
+.top{display:flex;align-items:baseline;justify-content:space-between;padding:18px 0 6px}
+.brand{font:600 20px/1 var(--serif);letter-spacing:.01em;margin:0}
+.count{color:var(--muted);font-size:14px}
+
+/* Search */
+.searchbox{position:relative;margin:10px 0 12px}
+.searchbox input{width:100%;font-size:19px;padding:16px 48px 16px 18px;border:2px solid var(--ink);border-radius:14px;background:var(--surface);appearance:none}
+.searchbox input::placeholder{color:var(--muted)}
+.searchbox input::-webkit-search-cancel-button{display:none;-webkit-appearance:none}
+.searchbox input:focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 30%,transparent)}
+.searchbox button{position:absolute;right:8px;top:50%;transform:translateY(-50%);border:0;background:none;width:36px;height:36px;border-radius:50%;color:var(--muted);font-size:22px;line-height:1}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:6px 14px;font-size:14px;white-space:nowrap}
+.chip[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.summary{color:var(--muted);font-size:14px;margin:4px 0 8px}
+
+/* Results */
+.results{list-style:none;margin:0;padding:0}
+.result{border-top:1px solid var(--line);padding:14px 0}
+.result:last-child{border-bottom:1px solid var(--line)}
+.result button{all:unset;display:block;width:100%;cursor:pointer}
+.result h3{font:600 17px/1.3 var(--sans);margin:0 0 2px}
+.src{color:var(--muted);font-size:13px;margin:0 0 6px}
+.snip{font:16px/1.6 var(--serif);margin:0}
+mark{background:var(--mark);color:var(--mark-ink);padding:0 .12em;border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+
+/* Generic */
+h2.title{font:600 26px/1.2 var(--serif);margin:20px 0 6px}
+p.lead{color:var(--muted);margin:0 0 16px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:12px;padding:13px 18px;background:var(--accent);color:var(--accent-ink);font-weight:600;min-height:48px;cursor:pointer;text-decoration:none}
+.btn.quiet{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+.btn.danger{background:transparent;color:var(--danger);border:1.5px solid var(--line)}
+.btn[disabled]{opacity:.5}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.empty{padding:28px 0;text-align:left}
+.empty h3{font:600 20px/1.3 var(--serif);margin:0 0 6px}
+.empty p{color:var(--muted);margin:0 0 16px}
+label.f{display:block;font-size:14px;font-weight:600;margin:14px 0 6px}
+input.t,textarea.t{width:100%;border:1.5px solid var(--line);border-radius:12px;background:var(--surface);padding:12px 14px;font-size:16px}
+textarea.t{min-height:220px;resize:vertical;font-family:var(--serif);line-height:1.55}
+.seg{display:flex;border:1.5px solid var(--line);border-radius:12px;overflow:hidden;margin:4px 0 8px}
+.seg button{flex:1;border:0;background:transparent;padding:11px;font-weight:600}
+.seg button[aria-selected="true"]{background:var(--ink);color:var(--paper)}
+.drop{border:2px dashed var(--line);border-radius:14px;padding:22px 18px;text-align:center;background:var(--surface)}
+.drop p{margin:8px 0 0;color:var(--muted);font-size:14px}
+.card{border:1.5px solid var(--line);border-radius:14px;padding:14px;margin:12px 0;background:var(--surface)}
+.card .meta{color:var(--muted);font-size:13px}
+.card.err{border-color:var(--danger)}
+.card.err .meta{color:var(--danger)}
+.sugg{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.sugg button{border:1px dashed var(--muted);background:transparent;border-radius:999px;padding:4px 10px;font-size:13px}
+.status{font-size:14px;color:var(--muted);margin:10px 0}
+
+/* Library */
+.list{list-style:none;margin:0;padding:0}
+.list li{border-top:1px solid var(--line)}
+.list li:last-child{border-bottom:1px solid var(--line)}
+.list button{all:unset;box-sizing:border-box;display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;padding:14px 2px;cursor:pointer}
+.list .n{color:var(--muted);font-size:14px;flex:none}
+.list .name{font-weight:600}
+.list .sub{display:block;color:var(--muted);font-size:13px;font-weight:400}
+.back{border:0;background:none;color:var(--accent);font-weight:600;padding:12px 0 0;cursor:pointer}
+.section-gap{margin-top:30px}
+.small{font-size:13px;color:var(--muted)}
+
+/* Reader */
+.reader h2{font:600 24px/1.25 var(--serif);margin:14px 0 4px}
+.reader .src{font-size:14px}
+.reader .body{font:18px/1.7 var(--serif);margin-top:14px;max-width:68ch}
+.reader .body p{margin:0 0 1em;overflow-wrap:anywhere}
+.pager{display:flex;justify-content:space-between;gap:10px;margin:18px 0}
+.pager .btn{flex:1}
+
+/* Bottom nav */
+nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom,0px);z-index:10}
+nav.tabs button{flex:1;max-width:200px;border:0;background:none;padding:10px 0 12px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:13px;color:var(--muted);cursor:pointer}
+nav.tabs svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+nav.tabs button[aria-current="page"]{color:var(--ink);font-weight:700}
+nav.tabs button[aria-current="page"] svg{stroke-width:2.4}
+
+.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:10px 16px;border-radius:10px;font-size:14px;max-width:90vw;z-index:20;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+@media (prefers-reduced-motion:no-preference){.toast{animation:pop .18s ease-out}@keyframes pop{from{opacity:0;transform:translate(-50%,8px)}}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1 class="brand">Companion</h1>
+    <span class="count" id="libCount"></span>
+  </header>
+
+  <!-- SEARCH -->
+  <main id="view-search" data-view>
+    <form class="searchbox" id="searchForm" role="search" autocomplete="off">
+      <input id="q" type="search" enterkeyhint="search" placeholder="Search what you’ve learned" aria-label="Search your library">
+      <button type="button" id="clearQ" class="hidden" aria-label="Clear search">×</button>
+    </form>
+    <div class="chips" id="topicChips" role="group" aria-label="Filter by topic"></div>
+    <p class="summary" id="summary"></p>
+    <ol class="results" id="results"></ol>
+    <div id="searchEmpty"></div>
+  </main>
+
+  <!-- READER -->
+  <main id="view-reader" data-view class="hidden reader">
+    <button class="back" id="readerBack">‹ Back</button>
+    <div id="readerBody"></div>
+  </main>
+
+  <!-- LIBRARY -->
+  <main id="view-library" data-view class="hidden">
+    <div id="libBody"></div>
+  </main>
+
+  <!-- ADD -->
+  <main id="view-add" data-view class="hidden">
+    <h2 class="title">Add knowledge</h2>
+    <p class="lead">Everything stays on this phone. Only the text is kept, so it takes far less space than the original files.</p>
+    <div class="seg" role="tablist">
+      <button role="tab" id="modeFiles" aria-selected="true">Files</button>
+      <button role="tab" id="modeText" aria-selected="false">Write or paste</button>
+    </div>
+
+    <section id="addFiles">
+      <div class="drop">
+        <button class="btn" id="pickFiles">Choose PDF or Word files</button>
+        <p>PDF, Word (.docx) and text files. You can pick several at once.</p>
+        <input type="file" id="fileInput" class="hidden" multiple accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown">
+      </div>
+      <div class="status" id="fileStatus" aria-live="polite"></div>
+      <div id="pending"></div>
+      <div class="row hidden" id="pendingActions">
+        <button class="btn" id="savePending">Save to library</button>
+        <button class="btn quiet" id="cancelPending">Cancel</button>
+      </div>
+    </section>
+
+    <section id="addText" class="hidden">
+      <label class="f" for="noteTitle">Title</label>
+      <input class="t" id="noteTitle" placeholder="e.g. Ohm’s law and power">
+      <label class="f" for="noteTopic">Topic</label>
+      <input class="t" id="noteTopic" list="topicList" placeholder="e.g. Electrical, Health, Cooking">
+      <label class="f" for="noteText">What you want to remember</label>
+      <textarea class="t" id="noteText" placeholder="Type or paste here. Start a line with # to make it a heading."></textarea>
+      <div class="row" style="margin-top:14px">
+        <button class="btn" id="saveNote">Save to library</button>
+      </div>
+    </section>
+    <datalist id="topicList"></datalist>
+  </main>
+</div>
+
+<nav class="tabs" aria-label="Main">
+  <button data-tab="search" aria-current="page"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Search</button>
+  <button data-tab="library"><svg viewBox="0 0 24 24"><path d="M4 4h4v16H4zM10 4h4v16h-4z"/><path d="M16.5 4.8l3.8-1 3.2 15.4-3.8 1z" transform="translate(-2 0)"/></svg>Library</button>
+  <button data-tab="add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add</button>
+</nav>
+
+<script src="minisearch.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
