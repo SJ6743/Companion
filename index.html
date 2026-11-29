@@ -90,6 +90,19 @@ textarea.t{min-height:220px;resize:vertical;font-family:var(--serif);line-height
 .sugg button{border:1px dashed var(--muted);background:transparent;border-radius:999px;padding:4px 10px;font-size:13px}
 .status{font-size:14px;color:var(--muted);margin:10px 0}
 
+.card.warn{border-color:var(--mark)}
+.notice{margin:10px 0 0;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--mark) 22%,var(--surface));font-size:14px;line-height:1.45}
+.group{border-top:1px solid var(--line);padding:10px 0 2px}
+.group:first-of-type{border-top:0}
+.group .meta{margin:6px 0 0}
+.tag{flex:none;font-size:12px;font-weight:600;padding:4px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+.tag.new{border-color:var(--accent);color:var(--accent)}
+.topicline{display:flex;align-items:center;gap:8px;margin:10px 0 4px}
+.topicline span{font-size:14px;color:var(--muted)}
+.topicline input{flex:1;min-width:0;padding:8px 12px}
+.topicline .btn{min-height:40px;padding:8px 14px}
+.toast button{margin-left:12px;border:0;background:var(--mark);color:var(--mark-ink);font-weight:700;border-radius:8px;padding:6px 10px}
+
 /* Library */
 .list{list-style:none;margin:0;padding:0}
 .list li{border-top:1px solid var(--line)}
@@ -163,8 +176,8 @@ nav.tabs button[aria-current="page"] svg{stroke-width:2.4}
     <section id="addFiles">
       <div class="drop">
         <button class="btn" id="pickFiles">Choose PDF or Word files</button>
-        <p>PDF, Word (.docx) and text files. You can pick several at once.</p>
-        <input type="file" id="fileInput" class="hidden" multiple accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown">
+        <p>PDF, Word (.docx) and text (.txt) files. You can pick several at once, and Companion sorts them into topics for you.</p>
+        <input type="file" id="fileInput" class="hidden" multiple>
       </div>
       <div class="status" id="fileStatus" aria-live="polite"></div>
       <div id="pending"></div>
@@ -177,8 +190,8 @@ nav.tabs button[aria-current="page"] svg{stroke-width:2.4}
     <section id="addText" class="hidden">
       <label class="f" for="noteTitle">Title</label>
       <input class="t" id="noteTitle" placeholder="e.g. Ohm’s law and power">
-      <label class="f" for="noteTopic">Topic</label>
-      <input class="t" id="noteTopic" list="topicList" placeholder="e.g. Electrical, Health, Cooking">
+      <label class="f" for="noteTopic">Topic (optional)</label>
+      <input class="t" id="noteTopic" list="topicList" placeholder="Leave empty and Companion will choose">
       <label class="f" for="noteText">What you want to remember</label>
       <textarea class="t" id="noteText" placeholder="Type or paste here. Start a line with # to make it a heading."></textarea>
       <div class="row" style="margin-top:14px">
