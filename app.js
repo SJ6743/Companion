@@ -1,14 +1,27 @@
 /* Companion — personal offline knowledge library
-   1.1: topics per section (automatic), duplicate protection, any .txt encoding */
+   1.1: topics per section (automatic), duplicate protection, any .txt encoding
+   1.2: on-device AI for meaning (sorting, related knowledge, search), better file reading */
 'use strict';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const TARGET_CHUNK = 1200;
 const MAX_CHUNK = 2000;
 const SAME = 0.85;      // share of a new section already in the library => duplicate, skipped
 const SIMILAR = 0.4;    // => similar, added with a notice
-const TOPIC_MATCH = 0.12;  // similarity needed to file a part under an existing topic
-const CLUSTER_MATCH = 0.06; // similarity needed to keep two new parts in one new topic
+const TOPIC_MATCH = 0.2;   // (word-based backup) similarity needed to file a part under an existing topic
+const CLUSTER_MATCH = 0.06; // (word-based backup) similarity needed to keep two new parts in one new topic
+/* Meaning-based (AI) thresholds, measured on real test documents */
+const AI = {
+  TOPIC: 0.5,        // a part this close to one of your topics goes there
+  RELATED: 0.6,      // two sections this close cover the same knowledge ("Also in your library")
+  SUBJECT: 0.25,     // minimum match to a broad subject, with a clear lead over the runner-up:
+  SUBJECT_LEAD: 0.03,
+  NO_THEME: 0.2,     // parts of a document this unlike each other are sorted one by one
+  OUTLIER: 0.15,     // a section this unlike the rest of its document is split out
+  BLOCK_COHESION: 0.4, BLOCK_RATIO: 1.25, // a block much more like itself than like the rest is split out
+  CLUSTER: 0.25,     // unrelated parts this alike share a topic
+  SEARCH_MIN: 0.33,  // weakest meaning match shown in search when no words match
+};
 
 /* ---------------- Utilities ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -68,26 +81,59 @@ const normalize = (text) => text.toLowerCase().normalize('NFKD').replace(/[^\p{L
 
 /* Built-in subject vocabulary: gives Companion general knowledge of which words belong together */
 const SUBJECTS = {
-  'Electrical': 'voltage current resistance resistor ohm ampere amp volt watt kilowatt circuit transformer motor generator inductor inductance capacitor capacitance conductor cable wire wiring breaker fuse earthing earth phase alternating electric electrical electricity electromagnetic induction winding rotor stator switchgear substation transmission distribution relay frequency hertz insulation kwh grid solar inverter busbar contactor starter slip torque reactive apparent impedance reactance load',
-  'Electronics': 'transistor diode semiconductor microcontroller arduino pcb oscilloscope amplifier logic gate signal sensor led microprocessor embedded firmware soldering analog analogue digital chip integrated multimeter rectifier regulator',
-  'Computers and programming': 'code coding program programming software computer variable function loop array string compile compiler python java javascript database server network internet website app algorithm debug syntax linux windows byte memory cpu laptop password email browser cloud',
-  'Mathematics': 'equation algebra calculus derivative integral matrix vector theorem proof geometry triangle angle trigonometry sine cosine logarithm probability statistics median fraction formula polynomial graph square percentage',
-  'Physics': 'force mass acceleration velocity newton gravity momentum kinetic potential friction wave light optics thermodynamics heat temperature quantum particle atom nuclear radiation magnetic field',
-  'Chemistry': 'chemical element compound molecule reaction acid base oxidation reduction bond periodic electron proton neutron solution concentration catalyst organic carbon hydrogen oxygen',
-  'Health': 'health medical medicine doctor disease illness symptom treatment patient hospital clinic blood pressure heart sleep immune infection virus bacteria vaccine diabetes cholesterol diet nutrition vitamin protein fibre fiber calorie hydration dehydration pain headache stress anxiety depression muscle bone kidney liver lung brain healthy diagnosis prescription dose tablet urine thirst digestion cancer nurse pharmacy wellbeing obesity',
+  'Electrical': 'voltage current resistance resistor ohm ampere amp volt watt kilowatt circuit transformer motor generator inductor inductance capacitor capacitance conductor cable wire wiring breaker fuse earthing earth phase alternating electric electrical electricity electromagnetic induction winding rotor stator switchgear substation transmission distribution relay frequency hertz insulation kwh grid busbar contactor starter slip torque reactive apparent impedance reactance',
+  'Electronics': 'transistor diode semiconductor microcontroller arduino pcb oscilloscope amplifier logic signal sensor led microprocessor embedded firmware soldering analog analogue chip integrated multimeter rectifier regulator',
+  'Energy': 'energy solar panel battery inverter generator geothermal heat pump heating cooling insulation borehole fuel gas paraffin renewable thermal kilowatt-hour efficiency',
+  'Computers and online security': 'coding program programming software computer variable function array string compile compiler python java javascript database server internet website app algorithm debug syntax linux windows byte memory cpu laptop password email browser cloud hacker hacking phishing account authentication backup',
+  'Mathematics': 'equation algebra calculus derivative integral matrix vector theorem proof geometry triangle angle trigonometry sine cosine logarithm probability statistics median fraction formula polynomial',
+  'Physics': 'force mass acceleration velocity newton gravity momentum kinetic friction wave light optics thermodynamics quantum particle atom nuclear radiation magnetic',
+  'Chemistry': 'chemical element compound molecule reaction acid oxidation bond periodic electron proton neutron concentration catalyst organic carbon hydrogen',
+  'Biology': 'biology photosynthesis chlorophyll cell gene genetic dna protein enzyme organism species ecosystem plant leaf glucose oxygen evolution bacteria',
+  'Health': 'health medical medicine doctor disease illness symptom treatment patient hospital clinic blood pressure heart sleep immune infection virus vaccine diabetes cholesterol diet nutrition vitamin fibre fiber calorie hydration dehydration pain headache kidney liver lung brain healthy diagnosis prescription dose tablet urine thirst digestion cancer nurse pharmacy obesity',
+  'First aid': 'cpr bleeding wound tourniquet bandage injury unconscious unresponsive paramedic defibrillator aed choking burn fracture gauze trauma',
   'Fitness': 'exercise workout training running gym strength cardio stretch stretching squat fitness jogging walking marathon athlete endurance',
+  'Mental wellbeing': 'stress anxiety depression focus attention mood mindfulness notification distraction habit wellbeing burnout',
   'Cooking': 'recipe cook cooking bake baking oven boil fry roast grill pan pot sauce dough flour butter egg onion garlic tomato pasta rice bread meat chicken beef spice ingredient tablespoon teaspoon knead simmer stir chop dish meal kitchen braai pap stew soup',
-  'Vehicles': 'car vehicle engine tyre tire brake clutch gearbox oil coolant radiator mileage fuel petrol diesel exhaust suspension steering wheel spark plug alternator timing dashboard driving driver gear',
-  'Money': 'money finance financial budget saving savings invest investment interest loan debt credit bank tax income expense salary pension retirement insurance stock dividend inflation mortgage rent payment price cost rand',
-  'Business': 'business company customer client market marketing sales product strategy management manager team project meeting employee staff supplier revenue profit entrepreneur startup',
+  'Vehicles': 'car vehicle engine tyre tire brake clutch gearbox oil coolant radiator mileage petrol diesel exhaust suspension steering wheel spark plug alternator dashboard driving driver gear',
+  'Money': 'money finance financial budget saving savings invest investment interest loan debt credit bank tax income expense salary pension retirement insurance stock dividend inflation mortgage rent payment price cost rand currency',
+  'Business': 'business company customer client market marketing sales selling product strategy management manager team project meeting employee staff supplier revenue profit entrepreneur startup',
   'Law': 'law legal court contract regulation rights lawyer attorney judge claim liability compliance licence license permit legislation',
-  'Home and DIY': 'plumbing pipe tap leak geyser paint wall roof tile brick cement concrete floor door window drill screw nail timber wood repair install ceiling gutter',
-  'Gardening and farming': 'plant seed soil compost fertiliser fertilizer irrigation crop harvest vegetable tree prune garden farm farming livestock cattle goat poultry orchard lawn',
+  'Home and DIY': 'plumbing pipe tap leak geyser paint wall roof tile brick cement concrete floor door window drill screw nail timber wood repair install ceiling gutter toilet drain',
+  'Farming and gardening': 'plant seed soil compost fertiliser fertilizer irrigation crop harvest vegetable tree prune garden farm farming livestock cattle goat poultry orchard lawn sowing seedling weed bulb',
   'Faith': 'god prayer pray church bible scripture faith worship jesus christ spirit holy psalm sermon mosque quran allah gospel',
   'Family': 'child children parent parenting baby toddler teenager marriage wife husband family son daughter',
   'Language and writing': 'grammar vocabulary sentence verb noun essay writing language spelling pronunciation paragraph translation',
-  'Safety': 'safety hazard risk ppe accident emergency lockout isolation incident injury protective helmet goggles',
-  'Travel': 'travel flight airport passport visa hotel trip tourist luggage booking',
+  'Safety': 'safety hazard risk ppe accident emergency lockout isolation incident protective helmet goggles',
+  'Travel and navigation': 'travel flight airport passport visa hotel trip tourist luggage booking map route navigation compass',
+  'Media and information': 'news media video misinformation fake deepfake verify verification source journalist rumour viral',
+};
+/* The same subjects described in plain words, for the AI to compare meaning against */
+const SUBJECT_TEXT = {
+  'Electrical': 'Electrical engineering and electricity: voltage, current, circuits, transformers, motors, cables, wiring, earthing, breakers and power systems.',
+  'Electronics': 'Electronics: transistors, diodes, microcontrollers, circuit boards, sensors, amplifiers and soldering.',
+  'Energy': 'Energy for the home: solar panels, batteries, generators, geothermal heat pumps, heating, cooling, insulation and saving energy.',
+  'Computers and online security': 'Computers, software and online security: passwords, hacking, email accounts, apps, the internet, programming and data.',
+  'Mathematics': 'Mathematics: equations, algebra, calculus, geometry, statistics, probability and formulas.',
+  'Physics': 'Physics: force, motion, gravity, energy, waves, heat, light and atoms.',
+  'Chemistry': 'Chemistry: elements, compounds, chemical reactions, acids, molecules and the periodic table.',
+  'Biology': 'Biology and life science: plants, animals, cells, photosynthesis, genetics, ecosystems and how living things work.',
+  'Health': 'Health and medicine: illness, symptoms, doctors, blood pressure, sleep, nutrition, diet, medication and staying healthy.',
+  'First aid': 'First aid and emergencies: CPR, bleeding, injuries, wounds, tourniquets and helping someone until paramedics arrive.',
+  'Fitness': 'Fitness and exercise: workouts, running, strength training, gym and physical activity.',
+  'Mental wellbeing': 'Mental wellbeing: stress, anxiety, focus, attention, mood, habits and mindfulness.',
+  'Cooking': 'Cooking and food preparation: recipes, baking, ingredients, meals and kitchen tips.',
+  'Vehicles': 'Cars and vehicles: engines, tyres, brakes, oil, servicing, driving and repairs.',
+  'Money': 'Personal finance and money: saving, budgeting, banks, loans, debt, interest, investing, tax and insurance.',
+  'Business': 'Business: customers, selling, marketing, sales, pricing, running a small business, profit and management.',
+  'Law': 'Law and legal matters: contracts, rights, courts, regulations, permits and lawyers.',
+  'Home and DIY': 'Home maintenance and DIY: plumbing, repairs, tools, painting, building and fixing things around the house.',
+  'Farming and gardening': 'Farming and gardening: growing crops and vegetables, soil, seeds, planting, harvesting, livestock and gardens.',
+  'Faith': 'Faith and religion: God, prayer, church, the Bible, worship and spirituality.',
+  'Family': 'Family and parenting: children, raising kids, marriage and relationships at home.',
+  'Language and writing': 'Language and writing: grammar, vocabulary, essays and learning languages.',
+  'Safety': 'Safety: hazards, protective equipment, preventing accidents and emergency preparedness.',
+  'Travel and navigation': 'Travel and navigation: maps, routes, directions, trips and finding your way.',
+  'Media and information': 'Media and information: news, fake videos, misinformation, verifying sources and AI tools.',
 };
 const SUBJECT_TERMS = new Map();
 for (const [name, words] of Object.entries(SUBJECTS)) for (const w of words.split(' ')) {
@@ -145,16 +191,18 @@ function shingles(text, all = false) {
 /* ---------------- Storage (IndexedDB) ---------------- */
 let db;
 const docs = new Map();    // id -> {id,title,topic,type,added,sections,chars,keywords}
-const chunks = new Map();  // id -> {id,docId,docTitle,topic,heading,text,order,page}
+const chunks = new Map();  // id -> {id,docId,docTitle,topic,heading,text,order,page,related}
+const vectors = new Map(); // chunk id -> Float32Array(384), the section's meaning fingerprint
 let index;
 
 function openDB() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('companion', 1);
+    const r = indexedDB.open('companion', 2);
     r.onupgradeneeded = () => {
       const d = r.result;
       if (!d.objectStoreNames.contains('docs')) d.createObjectStore('docs', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('chunks')) d.createObjectStore('chunks', { keyPath: 'id' }).createIndex('docId', 'docId');
+      if (!d.objectStoreNames.contains('vectors')) d.createObjectStore('vectors', { keyPath: 'id' }); // meaning fingerprints
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
@@ -168,11 +216,139 @@ function getAll(store) {
 }
 function write(fn) {
   return new Promise((res, rej) => {
-    const t = db.transaction(['docs', 'chunks'], 'readwrite');
-    fn(t.objectStore('docs'), t.objectStore('chunks'));
-    t.oncomplete = () => { model = null; res(); };
+    const t = db.transaction(['docs', 'chunks', 'vectors'], 'readwrite');
+    fn(t.objectStore('docs'), t.objectStore('chunks'), t.objectStore('vectors'));
+    t.oncomplete = () => { model = null; aiModel = null; res(); };
     t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('Save was interrupted'));
   });
+}
+
+/* ---------------- Brain: on-device AI (runs in brain-worker.js) ---------------- */
+const BRAIN_FILES = [['ort.wasm.min.js', 0.05], ['ort-wasm-simd-threaded.mjs', 0.03], ['ort-wasm-simd-threaded.wasm', 11.2], ['vocab.txt', 0.23], ['minilm.onnx', 23]];
+const BRAIN_MB = Math.round(BRAIN_FILES.reduce((n, f) => n + f[1], 0));
+const brain = { state: 'off', worker: null, n: 0, calls: new Map(), note: '', learned: 0, toLearn: 0, subjects: null };
+const pref = {
+  get: (k) => { try { return localStorage.getItem('companion.' + k); } catch (_) { return null; } },
+  set: (k, v) => { try { localStorage.setItem('companion.' + k, v); } catch (_) {} },
+};
+const baseHeading = (h) => h.replace(/ \(continued\)$/, '').replace(/ \(new parts\)$/, '');
+const meaningText = (heading, text) => baseHeading(heading) + '\n' + text;
+function dot(a, b) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; }
+function centroid(list, weights) {
+  if (!list.length) return null;
+  const v = new Float32Array(list[0].length);
+  list.forEach((x, k) => { const w = weights ? weights[k] : 1; for (let i = 0; i < v.length; i++) v[i] += x[i] * w; });
+  let n = 0; for (const x of v) n += x * x; n = Math.sqrt(n) || 1;
+  for (let i = 0; i < v.length; i++) v[i] /= n;
+  return v;
+}
+function brainCall(type, texts) {
+  return new Promise((res, rej) => {
+    const id = ++brain.n; brain.calls.set(id, { res, rej });
+    brain.worker.postMessage({ id, type, texts });
+  });
+}
+async function embed(texts) {
+  if (brain.state !== 'ready' || !texts.length) return null;
+  try { return await brainCall('embed', texts); } catch (e) { return null; }
+}
+/* Download the AI files once (with progress), then they live in the phone's storage */
+async function downloadBrain(onProgress) {
+  let done = 0;
+  for (const [file, mb] of BRAIN_FILES) {
+    const have = 'caches' in window && (await caches.match(file).catch(() => null));
+    if (have) { done += mb; onProgress(done); continue; }
+    const r = await fetch(file);
+    if (!r.ok) throw new Error(`Couldn’t download ${file}`);
+    if (r.body && r.body.getReader) {
+      const reader = r.body.getReader(); let got = 0;
+      for (;;) { const { done: end, value } = await reader.read(); if (end) break; got += value.length; onProgress(done + got / 1048576); }
+    } else await r.arrayBuffer();
+    done += mb; onProgress(done);
+  }
+}
+async function startBrain(firstTime) {
+  if (brain.state === 'loading' || brain.state === 'ready') return;
+  if (!window.Worker || typeof WebAssembly !== 'object') { brain.state = 'unsupported'; brain.note = 'This phone’s browser can’t run the AI, so Companion uses word matching.'; return brainChanged(); }
+  brain.state = 'loading'; brain.note = firstTime ? `Downloading… 0 of ${BRAIN_MB} MB` : 'Starting…'; brainChanged();
+  try {
+    await downloadBrain((mb) => { brain.note = `Downloading… ${Math.min(BRAIN_MB, Math.round(mb))} of ${BRAIN_MB} MB`; brainChanged(true); });
+    brain.note = 'Starting…'; brainChanged(true);
+    brain.worker = new Worker('brain-worker.js');
+    brain.worker.onmessage = (e) => { const c = brain.calls.get(e.data.id); if (!c) return; brain.calls.delete(e.data.id); e.data.ok ? c.res(e.data.vectors) : c.rej(new Error(e.data.error)); };
+    brain.worker.onerror = (e) => { brain.calls.forEach((c) => c.rej(new Error('The AI stopped'))); brain.calls.clear(); };
+    await brainCall('init');
+    const names = Object.keys(SUBJECT_TEXT);
+    const sv = await brainCall('embed', names.map((n) => SUBJECT_TEXT[n]));
+    brain.subjects = names.map((n, i) => [n, sv[i]]);
+    brain.state = 'ready'; brain.note = ''; pref.set('brain', 'on'); aiModel = null;
+    brainChanged();
+    learnLibrary();
+  } catch (e) {
+    if (brain.worker) brain.worker.terminate(); brain.worker = null;
+    brain.state = 'failed';
+    brain.note = navigator.onLine === false ? 'No connection. Connect to Wi‑Fi or data and try again; it only needs downloading once.' : `The AI couldn’t start (${e.message || e}). Companion keeps working with word matching.`;
+    brainChanged();
+  }
+}
+/* Give every saved section a meaning fingerprint (once), a few at a time */
+let learning = false;
+async function learnLibrary() {
+  if (learning || brain.state !== 'ready') return;
+  learning = true;
+  try {
+    for (;;) {
+      const todo = [...chunks.values()].filter((c) => !vectors.has(c.id));
+      brain.toLearn = todo.length + brain.learned;
+      if (!todo.length) break;
+      const batch = todo.slice(0, 16);
+      const vs = await embed(batch.map((c) => meaningText(c.heading, c.text)));
+      if (!vs) break;
+      await write((D, C, V) => batch.forEach((c, i) => { if (chunks.has(c.id)) V.put({ id: c.id, v: vs[i] }); }));
+      batch.forEach((c, i) => { if (chunks.has(c.id)) vectors.set(c.id, vs[i]); });
+      brain.learned += batch.length; brainChanged(true);
+    }
+    if (brain.learned) { const before = brain.learned; brain.learned = 0; brain.toLearn = 0; if (before > 3) await linkLibrary(); }
+  } finally { learning = false; brainChanged(); }
+}
+/* After learning an existing library, link sections in different documents that cover the same knowledge */
+async function linkLibrary() {
+  const ids = [...vectors.keys()].filter((id) => chunks.has(id));
+  const changed = [];
+  for (let i = 0; i < ids.length; i++) {
+    const a = chunks.get(ids[i]); const va = vectors.get(ids[i]); const found = [];
+    for (let j = 0; j < ids.length; j++) {
+      if (i === j) continue; const b = chunks.get(ids[j]); if (b.docId === a.docId) continue;
+      const s = dot(va, vectors.get(ids[j])); if (s >= AI.RELATED) found.push([b.id, s]);
+    }
+    const rel = found.sort((x, y) => y[1] - x[1]).slice(0, 3).map((x) => x[0]);
+    if (rel.join() !== (a.related || []).join()) changed.push({ ...a, related: rel });
+  }
+  if (changed.length) { await write((D, C) => changed.forEach((c) => C.put(c))); changed.forEach((c) => chunks.set(c.id, c)); }
+}
+let brainRenderTimer;
+function brainChanged(soft) {
+  clearTimeout(brainRenderTimer);
+  brainRenderTimer = setTimeout(() => {
+    document.querySelectorAll('[data-brain-status]').forEach((el) => (el.innerHTML = brainStatusHTML()));
+    if (!soft && view === 'search') renderBrainCard();
+  }, soft ? 250 : 0);
+}
+function brainStatusHTML() {
+  const learned = [...chunks.keys()].filter((id) => vectors.has(id)).length;
+  if (brain.state === 'ready') return learning || learned < chunks.size
+    ? `<p class="lead">Smart features are on. Companion is learning your library: ${learned.toLocaleString()} of ${plural(chunks.size, 'section', 'sections')} understood so far.</p>`
+    : `<p class="lead">Smart features are on. Companion understands the meaning of all ${plural(chunks.size, 'section', 'sections')}, works offline, and nothing leaves this phone.</p><button class="btn quiet" id="brainOff">Turn off smart features</button>`;
+  if (brain.state === 'loading') return `<p class="lead">${esc(brain.note)}</p>`;
+  if (brain.state === 'unsupported') return `<p class="lead">${esc(brain.note)}</p>`;
+  return `${brain.state === 'failed' ? `<p class="notice">${esc(brain.note)}</p>` : ''}<p class="lead">Let Companion understand meaning, not just words: better topic sorting, links between related knowledge, and search that finds answers even when you use different words. It’s a one-time download of about ${BRAIN_MB} MB (best on Wi‑Fi), then it works offline and nothing leaves this phone.</p><button class="btn" id="brainOn">${brain.state === 'failed' ? 'Try again' : 'Turn on smart features'}</button>`;
+}
+function renderBrainCard() {
+  const el = $('brainCard'); if (!el) return;
+  const snoozed = +(pref.get('brainSnooze') || 0) > Date.now();
+  const show = brain.state === 'off' && !snoozed && pref.get('brain') !== 'off';
+  el.innerHTML = show ? `<div class="card brain"><strong>Make Companion smarter</strong><p class="meta">Understand meaning, not just words. One-time download of about ${BRAIN_MB} MB, best on Wi‑Fi. Works offline afterwards.</p><div class="row" style="margin-top:10px"><button class="btn" id="brainOn">Turn on</button><button class="btn quiet" id="brainLater">Not now</button></div></div>`
+    : brain.state === 'loading' ? `<p class="summary" data-brain-status>${brainStatusHTML()}</p>` : '';
 }
 
 /* ---------------- Library model: topic profiles + duplicate finder (built when needed) ---------------- */
@@ -207,22 +383,39 @@ function getModel() {
 function textOf(id, extra) { return (extra && extra.text && extra.text.get(id)) || chunks.get(id)?.text || ''; }
 function checkDuplicate(text, m, extra) {
   const ex = m.exact.get(hash(normalize(text))) || (extra && extra.exact.get(hash(normalize(text))));
-  if (ex) return { kind: 'same', ref: ex };
+  if (ex) return { kind: 'same', ref: ex, share: 1 };
   const q = shingles(text, true); if (!q.size) return { kind: null };
   const cand = new Map();
   for (const src of extra ? [m.sh, extra.sh] : [m.sh]) {
     for (const h of q) { const l = src.get(h); if (l) for (const id of new Set(l)) cand.set(id, (cand.get(id) || 0) + 1); }
   }
-  let best = null, bestShare = 0;
-  for (const [id] of [...cand.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)) {
+  // count how much of the new text exists anywhere among the likely matches combined,
+  // so text that straddles two stored sections is still recognised
+  let best = null, bestN = 0; const covered = new Set(); const known = [];
+  for (const [id] of [...cand.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12)) {
     const full = shingles(textOf(id, extra), true); let n = 0;
-    for (const h of q) if (full.has(h)) n++;
-    if (n / q.size > bestShare) { bestShare = n / q.size; best = id; }
+    known.push(textOf(id, extra));
+    for (const h of q) if (full.has(h)) { n++; covered.add(h); }
+    if (n > bestN) { bestN = n; best = id; }
   }
-  if (q.size < 3) return { kind: bestShare >= 1 ? 'same' : null, ref: best };
-  if (bestShare >= SAME) return { kind: 'same', ref: best };
-  if (bestShare >= SIMILAR) return { kind: 'similar', ref: best };
-  return { kind: null };
+  const share = covered.size / q.size;
+  if (q.size < 3) return { kind: share >= 1 ? 'same' : null, ref: best, share };
+  if (share >= SAME) return { kind: 'same', ref: best, share, known };
+  if (share >= SIMILAR) return { kind: 'similar', ref: best, share, known };
+  return { kind: null, share };
+}
+/* Sentences of `text` that aren't already in the library (for text that is mostly a duplicate).
+   Compared by three-word phrases, so a sentence with a word or two changed still counts as known. */
+function tri(text) { const w = normalize(text).split(' ').filter(Boolean); const out = new Set(); for (let i = 0; i + 3 <= w.length; i++) out.add(w[i] + ' ' + w[i + 1] + ' ' + w[i + 2]); return out; }
+function newSentences(text, knownTexts) {
+  const known = new Set(); for (const t of knownTexts) for (const g of tri(t)) known.add(g);
+  const sentences = text.split(/(?<=[.!?…])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
+  return sentences.filter((sen) => {
+    if (normalize(sen).split(' ').length < 6) return false;
+    const q = tri(sen); let n = 0;
+    for (const g of q) if (known.has(g)) n++;
+    return n / q.size < 0.5;
+  });
 }
 function refTitle(ref) {
   if (!ref) return '';
@@ -294,25 +487,81 @@ function blocksToSections(blocks, fallbackHeading) {
   return { sections, parts };
 }
 
+/* Plain text -> blocks. Handles three styles:
+   - Markdown-like (# headings), underlined or ALL CAPS headings
+   - normal text with blank lines between paragraphs (short lone lines become headings)
+   - text copied out of a PDF: hard line breaks inside sentences, no blank lines, page numbers and
+     repeated page headers. Lines are rejoined into paragraphs and headings are found by their shape. */
+const ENDS_SENTENCE = /[.!?:;,"”’)\]]$/;
+const looksLikeHeading = (line) => line.length >= 3 && line.length < 90 && /^[\p{Lu}\d]/u.test(line) && !ENDS_SENTENCE.test(line) &&
+  line.split(/\s+/).length <= 12 && /\p{L}{2}/u.test(line) && !/^[•\-*–]/.test(line);
 function textToBlocks(raw) {
-  const lines = raw.replace(/\r\n?/g, '\n').split('\n');
-  const blocks = []; let para = [];
+  let lines = raw.replace(/\r\n?/g, '\n').replace(/\f/g, '\n').split('\n').map((l) => l.replace(/\s+$/, ''));
+  const nonEmpty = lines.filter((l) => l.trim());
+  if (!nonEmpty.length) return [];
+  const blankShare = (lines.length - nonEmpty.length) / lines.length;
+  const lens = nonEmpty.map((l) => l.trim().length).sort((a, b) => a - b);
+  const width = lens[Math.floor(lens.length * 0.8)] || 80;
+  const wrapped = nonEmpty.length >= 8 && blankShare < 0.08 && width >= 50;
+
+  // page numbers and short lines repeated on several "pages" (running headers/footers)
+  const count = new Map();
+  for (const l of nonEmpty) { const k = l.trim().replace(/\d+/g, '#'); count.set(k, (count.get(k) || 0) + 1); }
+  const isArtifact = (l) => { const t = l.trim(); return /^(page\s*)?\d{1,4}(\s*(of|\/)\s*\d{1,4})?$/i.test(t) || (t.length < 60 && count.get(t.replace(/\d+/g, '#')) >= 2 && !ENDS_SENTENCE.test(t) && wrapped); };
+
+  const blocks = [];
+  if (wrapped) {
+    lines = nonEmpty.map((l) => l.trim()).filter((l) => !isArtifact(l));
+    let para = null;
+    const endPara = () => { if (para) { blocks.push({ type: 'p', text: para }); para = null; } };
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i], next = lines[i + 1] || '';
+      const md = line.match(/^#{1,6}\s+(.+)/);
+      const prevEnded = para === null || /[.!?:"”’)]$/.test(para);
+      if (md || (prevEnded && looksLikeHeading(line) && line.length < width * 0.8 && (!next || /^[\p{Lu}\d"“•]/u.test(next)))) {
+        endPara();
+        let text = md ? md[1] : line;
+        // a heading that wrapped onto a second short line ("…at a Small" + "Scale")
+        if (next && next.length < 30 && !ENDS_SENTENCE.test(next) && line.length > width * 0.4 && (!lines[i + 2] || /^[\p{Lu}\d]/u.test(lines[i + 2]))) { text += ' ' + next; i++; }
+        blocks.push({ type: 'h', level: 2, text });
+        continue;
+      }
+      if (para === null) para = line;
+      else if (/\p{L}-$/u.test(para) && /^\p{Ll}/u.test(line)) para += line; // keep compound words like well-drained
+      else para += ' ' + line;
+      // a short line that finishes a sentence ends the paragraph
+      if (/[.!?:"”’)]$/.test(line) && line.length < width * 0.85) endPara();
+    }
+    endPara();
+    return blocks;
+  }
+
+  let para = [];
   const endPara = () => { if (para.length) { blocks.push({ type: 'p', text: para.join('\n') }); para = []; } };
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trimEnd();
+    const line = lines[i];
+    if (isArtifact(line)) continue;
     const md = line.match(/^\s{0,3}(#{1,6})\s+(.+)/);
     const prevBlank = i === 0 || !lines[i - 1].trim();
     const nextBlank = i === lines.length - 1 || !lines[i + 1].trim();
-    const caps = prevBlank && nextBlank && line.trim().length > 3 && line.length < 70 && /\p{L}/u.test(line) && line === line.toUpperCase() && !/[.,;]$/.test(line.trim());
-    const underlined = i + 1 < lines.length && /^\s*(=+|-+)\s*$/.test(lines[i + 1]) && line.trim() && line.length < 80;
+    const t = line.trim();
+    const caps = prevBlank && nextBlank && t.length > 3 && t.length < 70 && /\p{L}/u.test(t) && t === t.toUpperCase() && !/[.,;]$/.test(t);
+    const underlined = i + 1 < lines.length && /^\s*(=+|-+)\s*$/.test(lines[i + 1]) && t && t.length < 80;
+    const lone = prevBlank && nextBlank && looksLikeHeading(t) && lines.slice(i + 1).some((l) => l.trim());
     if (md) { endPara(); blocks.push({ type: 'h', level: md[1].length, text: md[2].trim() }); }
-    else if (underlined) { endPara(); blocks.push({ type: 'h', level: lines[i + 1].includes('=') ? 1 : 2, text: line.trim() }); i++; }
-    else if (caps) { endPara(); blocks.push({ type: 'h', level: 1, text: titleCase(line.trim().toLowerCase()) }); }
-    else if (!line.trim()) endPara();
-    else para.push(line.trim());
+    else if (underlined) { endPara(); blocks.push({ type: 'h', level: lines[i + 1].includes('=') ? 1 : 2, text: t }); i++; }
+    else if (caps) { endPara(); blocks.push({ type: 'h', level: 1, text: titleCase(t.toLowerCase()) }); }
+    else if (lone) { endPara(); blocks.push({ type: 'h', level: 2, text: t }); }
+    else if (!t) endPara();
+    else para.push(t);
   }
   endPara();
   return blocks;
+}
+/* The first heading, when the text opens with it, is the document's title */
+function takeTitle(blocks) {
+  if (blocks[0] && blocks[0].type === 'h' && blocks[0].text.length < 100) return blocks.shift().text.replace(/^(bonus|chapter \d+|part \d+)\s*[:.]\s*/i, '');
+  return '';
 }
 
 /* Text files: handles Notepad's UTF-8, "Unicode" (UTF-16) and ANSI (Windows-1252) */
@@ -397,20 +646,40 @@ async function readPdf(buf, name) {
 
 async function readDocx(buf) {
   await loadScript('mammoth.browser.min.js');
-  const { value: html } = await mammoth.convertToHtml({ arrayBuffer: buf }, { styleMap: ["p[style-name='Title'] => h1.doc-title:fresh"] });
+  const { value: html } = await mammoth.convertToHtml({ arrayBuffer: buf }, { styleMap: ["p[style-name='Title'] => h1.doc-title:fresh", "p[style-name='Subtitle'] => p.doc-subtitle:fresh"] });
   const dom = new DOMParser().parseFromString(html, 'text/html');
   const blocks = []; let title = '';
+  // a paragraph written entirely in bold, short and without a full stop, is a heading
+  const boldHeading = (el) => {
+    const text = el.textContent.replace(/\s+/g, ' ').trim();
+    if (!text || text.length > 120 || /[.,;]$/.test(text)) return null;
+    const bold = [...el.querySelectorAll('strong')].map((b) => b.textContent).join('').replace(/\s+/g, ' ').trim();
+    if (bold.length < text.length * 0.95) return null;
+    const letters = text.replace(/[^\p{L}]/gu, '');
+    const caps = letters.length > 3 && letters === letters.toUpperCase();
+    return { type: 'h', level: caps ? 1 : 2, text: caps ? titleCase(text.toLowerCase()).replace(/\s*\|\s*/g, ': ') : text, bold: true };
+  };
   for (const el of dom.body.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,tr')) {
     if (el.tagName === 'P' && el.closest('li,td,th')) continue;
     if (el.classList.contains('doc-title')) { if (!title) title = el.textContent.trim(); continue; }
+    if (el.classList.contains('doc-subtitle')) continue;
     if (el.tagName === 'TR') {
       const cells = [...el.children].map((c) => c.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean);
       if (cells.length) blocks.push({ type: 'p', text: cells.join(' | ') });
     } else if (el.tagName === 'LI') {
       const c = el.cloneNode(true); c.querySelectorAll('ul,ol').forEach((n) => n.remove());
       blocks.push({ type: 'p', text: '• ' + c.textContent.trim() });
-    } else if (/^H\d$/.test(el.tagName)) blocks.push({ type: 'h', level: +el.tagName[1], text: el.textContent });
-    else blocks.push({ type: 'p', text: el.textContent });
+    } else if (/^H\d$/.test(el.tagName)) blocks.push({ type: 'h', level: +el.tagName[1], text: el.textContent.trim() });
+    else blocks.push(boldHeading(el) || { type: 'p', text: el.textContent });
+  }
+  // bold or heading lines before the first paragraph are the document's title block
+  if (!title) {
+    const lead = []; while (blocks[0] && blocks[0].type === 'h' && lead.length < 3) lead.push(blocks.shift());
+    if (lead.length) {
+      const named = lead.filter((h) => h.level > 1 || !h.bold);
+      title = (named.length ? named[named.length - 1] : lead[0]).text;
+      if (lead.length > 1 && !blocks.some((b) => b.type === 'h')) blocks.unshift(...lead.filter((h) => h.text !== title));
+    }
   }
   const merged = [];
   for (const b of blocks) {
@@ -436,7 +705,8 @@ async function readFile(file) {
   }
   if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'mp3', 'mp4', 'xlsx', 'pptx', 'zip', 'apk'].includes(ext)) throw new Error(`.${ext} files aren’t supported. Use PDF, Word (.docx) or text files.`);
   if (ext === 'rtf') throw new Error('Rich text (.rtf) files can’t be read yet. Save it as .docx or .txt first.');
-  return { type: 'txt', title: '', blocks: textToBlocks(decodeText(buf)), warning: '' };
+  const blocks = textToBlocks(decodeText(buf));
+  return { type: 'txt', title: takeTitle(blocks), blocks, warning: '' };
 }
 
 /* ---------------- Automatic topics ---------------- */
@@ -524,6 +794,135 @@ function autoTopics(sections, parts, title, m) {
   return [...groups.values()].map((g) => ({ name: g.name, existing: g.existing, sectionIdx: g.sectionIdx.sort((a, b) => a - b), keywords: topKeywords(g.counts, m, 5) }));
 }
 
+/* ---------------- Meaning-based (AI) topics and related knowledge ---------------- */
+let aiModel = null;
+function getAiModel() {
+  if (aiModel) return aiModel;
+  const byTopic = new Map();
+  for (const c of chunks.values()) { const v = vectors.get(c.id); if (!v) continue; (byTopic.get(c.topic) || byTopic.set(c.topic, { vs: [], ws: [] }).get(c.topic)).vs.push(v); byTopic.get(c.topic).ws.push(Math.sqrt(c.text.length)); }
+  const topics = new Map(); for (const [t, x] of byTopic) topics.set(t, centroid(x.vs, x.ws));
+  // which of your topics is the home of each broad subject
+  const home = new Map(); const homeScore = new Map();
+  for (const [t, v] of topics) {
+    const sub = bestSubject(v); if (!sub) continue;
+    if (!homeScore.has(sub.name) || sub.score > homeScore.get(sub.name)) { homeScore.set(sub.name, sub.score); home.set(sub.name, t); }
+  }
+  for (const t of topics.keys()) for (const n of Object.keys(SUBJECT_TEXT)) if (t.toLowerCase() === n.toLowerCase()) home.set(n, t);
+  aiModel = { topics, home };
+  return aiModel;
+}
+function bestSubject(v) {
+  if (!brain.subjects || !v) return null;
+  const sc = brain.subjects.map(([n, sv]) => [n, dot(v, sv)]).sort((a, b) => b[1] - a[1]);
+  return sc[0][1] >= AI.SUBJECT && sc[0][1] - sc[1][1] >= AI.SUBJECT_LEAD ? { name: sc[0][0], score: sc[0][1], lead: sc[0][1] - sc[1][1] } : null;
+}
+function bestTopic(v, M) {
+  let best = null, bs = 0;
+  for (const [t, tv] of M.topics) { const s = dot(v, tv); if (s > bs) { bs = s; best = t; } }
+  return { topic: best, score: bs };
+}
+function cleanTitle(t) {
+  let w = t.replace(/^(bonus|chapter \d+|part \d+|pillar \d+)\s*[:.\-–]\s*/i, '').replace(/^(a|an|the)\s+(practical\s+|short\s+|complete\s+)?(guide|introduction|handbook)\s+(to|on)\s+/i, '')
+    .replace(/^\d+[.)]\s*/, '').replace(/[:.]$/, '').split(/\s+/).filter(Boolean);
+  if (w.length > 6) { w = w.slice(0, 6); while (w.length > 2 && STOP.has(w[w.length - 1].toLowerCase())) w.pop(); }
+  return w.join(' ');
+}
+/* Decide a topic for every part of a new document, by meaning.
+   1. A document is one theme by default.
+   2. A block that is far more like itself than like the rest (a "bonus" chapter), or a single section that
+      doesn't fit the document at all, is split out.
+   3. A document with no common theme is sorted part by part.
+   4. Your own topics come first; then your topic for the part's broad subject; then a new topic. */
+function aiTopics(sections, vecs, title) {
+  const M = getAiModel();
+  const units = [];
+  sections.forEach((s, i) => { const h = baseHeading(s.heading); const u = units[units.length - 1];
+    if (u && u.heading === h && u.part === s.part) u.idx.push(i); else units.push({ heading: h, part: s.part, idx: [i] }); });
+  units.forEach((u) => { u.len = u.idx.reduce((a, i) => a + sections[i].text.length, 0); u.v = centroid(u.idx.map((i) => vecs[i])); });
+  const W = (list) => list.map((u) => Math.sqrt(u.len));
+  units.forEach((u, k) => { const others = units.filter((_, j) => j !== k); u.fit = others.length ? dot(u.v, centroid(others.map((o) => o.v), W(others))) : 1; });
+  const fits = units.map((u) => u.fit).sort((a, b) => a - b);
+  const medianFit = fits[Math.floor(fits.length / 2)];
+  const noTheme = units.length >= 2 && medianFit < AI.NO_THEME;
+
+  const blocks = []; // groups of unit indexes that get their own topic decision
+  if (noTheme) {
+    units.forEach((u, k) => blocks.push({ units: [k] }));
+    for (;;) { // join unrelated parts that are alike
+      let bi = -1, bj = -1, bs = AI.CLUSTER;
+      for (let i = 0; i < blocks.length; i++) for (let j = i + 1; j < blocks.length; j++) {
+        const s = dot(centroid(blocks[i].units.map((k) => units[k].v)), centroid(blocks[j].units.map((k) => units[k].v)));
+        if (s >= bs) { bs = s; bi = i; bj = j; }
+      }
+      if (bi < 0) break; blocks[bi].units.push(...blocks[bj].units); blocks.splice(bj, 1);
+    }
+  } else {
+    const separate = new Set();
+    const partIds = [...new Set(units.map((u) => u.part))];
+    if (partIds.length >= 3) for (const pid of partIds) {
+      const mine = units.map((u, k) => (u.part === pid ? k : -1)).filter((k) => k >= 0);
+      const secIdx = mine.flatMap((k) => units[k].idx); if (secIdx.length < 2) continue;
+      let coh = 0, n = 0; for (const a of secIdx) for (const b of secIdx) if (a < b) { coh += dot(vecs[a], vecs[b]); n++; } coh /= n;
+      const rest = units.filter((u) => u.part !== pid);
+      const vsRest = dot(centroid(mine.map((k) => units[k].v), mine.map((k) => Math.sqrt(units[k].len))), centroid(rest.map((u) => u.v), W(rest)));
+      if (coh >= AI.BLOCK_COHESION && coh >= AI.BLOCK_RATIO * vsRest) { blocks.push({ units: mine, block: true }); mine.forEach((k) => separate.add(k)); }
+    }
+    units.forEach((u, k) => { if (!separate.has(k) && units.length >= 3 && u.fit < AI.OUTLIER && u.fit < medianFit - 0.15) { blocks.push({ units: [k], outlier: true }); separate.add(k); } });
+    const body = units.map((_, k) => k).filter((k) => !separate.has(k));
+    if (body.length) blocks.unshift({ units: body, body: true });
+  }
+
+  const groups = new Map();
+  const add = (name, existing, idxs) => { const g = groups.get(name) || groups.set(name, { name, existing, sectionIdx: [] }).get(name); g.sectionIdx.push(...idxs); };
+  for (const b of blocks) {
+    const us = b.units.map((k) => units[k]);
+    const v = centroid(us.map((u) => u.v), us.map((u) => Math.sqrt(u.len)));
+    const idxs = us.flatMap((u) => u.idx);
+    // inside a document's main body, a part that clearly belongs to another of your topics goes there
+    if (b.body && us.length > 1) {
+      const bodyTopic = bestTopic(v, M);
+      for (const u of [...us]) {
+        const t = bestTopic(u.v, M);
+        if (t.topic && t.score >= AI.TOPIC + 0.1 && t.topic !== bodyTopic.topic && t.score >= dot(u.v, bodyTopic.topic ? M.topics.get(bodyTopic.topic) : v) + 0.15) {
+          add(t.topic, true, u.idx); us.splice(us.indexOf(u), 1);
+        }
+      }
+      if (!us.length) continue;
+    }
+    const left = us.flatMap((u) => u.idx);
+    const t = bestTopic(v, M);
+    if (t.topic && t.score >= AI.TOPIC) { add(t.topic, true, left); continue; }
+    // broad subject: of the whole block if its parts agree, else none
+    const votes = new Map(); us.forEach((u) => { const sb = bestSubject(u.v); if (sb) votes.set(sb.name, (votes.get(sb.name) || 0) + u.len); });
+    const total = us.reduce((a, u) => a + u.len, 0);
+    const top = [...votes.entries()].sort((a, c) => c[1] - a[1])[0];
+    const whole = bestSubject(v);
+    let subject = null;
+    if (us.length === 1) subject = whole && whole.name;
+    else if (top && top[1] / total >= 0.5) subject = top[0];
+    else if (top && whole && top[0] === whole.name && (top[1] / total >= 0.35 || (top[1] / total >= 0.25 && whole.lead >= 0.08))) subject = top[0]; // leaning one way, and the whole agrees
+    if (subject) { const home = M.home.get(subject); const ex = home || existingTopic(subject); add(ex || subject, !!ex, left); continue; }
+    // no single subject: name it after the document (main body) or its heading (split-out part)
+    let name = b.body ? cleanTitle(title) : cleanTitle(us[0].heading);
+    if (!name || GENERIC_HEADING.test(name)) name = cleanTitle(title) || 'General';
+    const ex = existingTopic(name); add(ex || name, !!ex, left);
+  }
+  const m = getModel();
+  return [...groups.values()].map((g) => {
+    const counts = new Map(); g.sectionIdx.forEach((i) => { termCounts(sections[i].heading, counts, 2); termCounts(sections[i].text, counts); });
+    return { ...g, existing: !!existingTopic(g.name), sectionIdx: g.sectionIdx.sort((a, b) => a - b), keywords: topKeywords(counts, m, 5) };
+  });
+}
+/* For each new section, the saved sections (in other documents) that cover the same knowledge */
+function findRelated(vecs) {
+  const lib = [...vectors.entries()].filter(([id]) => chunks.has(id));
+  return vecs.map((v) => {
+    const found = [];
+    for (const [id, lv] of lib) { const s = dot(v, lv); if (s >= AI.RELATED) found.push([id, s]); }
+    return found.sort((a, b) => b[1] - a[1]).slice(0, 3).map((x) => x[0]);
+  });
+}
+
 /* ---------------- Topics and library helpers ---------------- */
 function topicStats() {
   const m = new Map(); // topic -> {sections, docs:Set}
@@ -546,18 +945,24 @@ async function persistStorage() {
 /* sections: [{heading,text,page,topic}] */
 async function saveDoc({ title, type, sections, keywords }) {
   const doc = { id: uid(), title: title.trim() || 'Untitled', type, added: Date.now(), sections: sections.length, chars: sections.reduce((n, s) => n + s.text.length, 0), keywords };
-  const cs = sections.map((s, i) => ({ id: uid(), docId: doc.id, docTitle: doc.title, topic: s.topic, heading: s.heading, text: s.text, order: i, page: s.page ?? null }));
+  const cs = sections.map((s, i) => ({ id: uid(), docId: doc.id, docTitle: doc.title, topic: s.topic, heading: s.heading, text: s.text, order: i, page: s.page ?? null, related: (s.related || []).filter((r) => chunks.has(r)) }));
   const tc = new Map(); cs.forEach((c) => tc.set(c.topic, (tc.get(c.topic) || 0) + 1));
   doc.topic = [...tc.entries()].sort((a, b) => b[1] - a[1])[0][0];
-  await write((D, C) => { D.put(doc); cs.forEach((c) => C.put(c)); });
+  // link back: the older sections now also point to the new ones
+  const back = new Map();
+  cs.forEach((c) => c.related.forEach((r) => { const o = back.get(r) || { ...chunks.get(r), related: [...(chunks.get(r).related || [])] }; if (!o.related.includes(c.id)) o.related.push(c.id); back.set(r, o); }));
+  const vs = sections.map((s, i) => (s.vector ? { id: cs[i].id, v: s.vector } : null)).filter(Boolean);
+  await write((D, C, V) => { D.put(doc); cs.forEach((c) => C.put(c)); back.forEach((c) => C.put(c)); vs.forEach((x) => V.put(x)); });
   docs.set(doc.id, doc); cs.forEach((c) => { chunks.set(c.id, c); index.add(indexable(c)); });
+  back.forEach((c) => chunks.set(c.id, c)); vs.forEach((x) => vectors.set(x.id, x.v));
+  if (vs.length < cs.length) setTimeout(learnLibrary, 500);
   persistStorage();
   return doc;
 }
 async function deleteDoc(id) {
   const cs = docChunks(id);
-  await write((D, C) => { D.delete(id); cs.forEach((c) => C.delete(c.id)); });
-  cs.forEach((c) => { chunks.delete(c.id); index.discard(c.id); });
+  await write((D, C, V) => { D.delete(id); cs.forEach((c) => { C.delete(c.id); V.delete(c.id); }); });
+  cs.forEach((c) => { chunks.delete(c.id); index.discard(c.id); vectors.delete(c.id); });
   docs.delete(id);
 }
 /* Change chunks (and keep their documents' summary in step) */
@@ -611,9 +1016,9 @@ function proximity(hits, terms) {
   if (best === Infinity) return { prox: 0, ordered: false };
   return { prox: 1 / (1 + Math.max(0, best - distinct.size + 1) / 3), ordered: bestOrdered };
 }
-function runSearch(q) {
+function runSearch(q, qv) {
   const { phrases, terms, raw } = parseQuery(q);
-  if (!terms.length && !phrases.length) return [];
+  if (!terms.length && !phrases.length && !qv) return [];
   const hits = index.search(terms.join(' ') || q, { filter: currentTopic ? (r) => chunks.get(r.id)?.topic === currentTopic : undefined });
   const out = [];
   for (const h of hits) {
@@ -621,14 +1026,43 @@ function runSearch(q) {
     const hay = (c.heading + ' \n ' + c.text).toLowerCase();
     if (phrases.some((p) => !hay.includes(p))) continue;
     const matchedTerms = new Set(h.terms.map(processTerm).filter(Boolean));
+    // matched only through a typo allowance (e.g. "heart" ~ "heat")? then it counts for much less
+    const realMatch = terms.some((t) => [...matchedTerms].some((m) => matchesTerm(m, t) || matchesTerm(t, m)));
     const coverage = terms.length ? h.queryTerms.length / terms.length : 1;
     const { prox, ordered } = proximity(positions(c.heading + ' ' + c.text, terms), terms);
     const exact = raw.length > 3 && terms.length > 1 && hay.includes(raw) ? 1 : 0;
     const inHeading = terms.length && terms.every((t) => c.heading.toLowerCase().includes(t)) ? 0.4 : 0;
-    const score = h.score * (0.35 + coverage * coverage) * (1 + exact + 0.6 * prox + (ordered ? 0.25 : 0) + inHeading);
+    const score = h.score * (0.35 + coverage * coverage) * (1 + exact + 0.6 * prox + (ordered ? 0.25 : 0) + inHeading) * (realMatch || !terms.length ? 1 : 0.25);
     out.push({ c, score, highlight: new Set([...terms, ...matchedTerms]) });
   }
   out.sort((a, b) => b.score - a.score);
+  // meaning: blend in sections that are close in meaning, even when they share no words
+  if (qv && vectors.size) {
+    const sem = [];
+    for (const [id, v] of vectors) {
+      const c = chunks.get(id); if (!c || (currentTopic && c.topic !== currentTopic)) continue;
+      const s = dot(qv, v); if (s >= AI.SEARCH_MIN - 0.08) sem.push([c, s]);
+    }
+    sem.sort((a, b) => b[1] - a[1]);
+    const kwRank = new Map(out.map((r, i) => [r.c.id, i]));
+    const semRank = new Map(sem.map(([c], i) => [c.id, i]));
+    const semScore = new Map(sem.map(([c, s]) => [c.id, s]));
+    for (const [c, sc] of sem.slice(0, 40)) {
+      if (kwRank.has(c.id) || sc < AI.SEARCH_MIN) continue;
+      const hay = (c.heading + ' \n ' + c.text).toLowerCase();
+      if (phrases.some((p) => !hay.includes(p))) continue;
+      out.push({ c, score: 0, highlight: new Set(terms), meaning: true });
+    }
+    // reciprocal-rank fusion: good in both lists rises to the top
+    for (const r of out) {
+      const v = vectors.get(r.c.id); const sim = semScore.has(r.c.id) ? semScore.get(r.c.id) : v ? dot(qv, v) : 0.3;
+      // a word match that means something else (low meaning score) sinks; one that also means the same rises
+      const a = kwRank.has(r.c.id) ? (1 / (8 + kwRank.get(r.c.id))) * Math.max(0.35, Math.min(1.3, 0.4 + sim * 1.5)) : 0;
+      const b = semRank.has(r.c.id) ? 1.2 / (8 + semRank.get(r.c.id)) * Math.min(1, (sim - 0.15) / 0.35) : 0;
+      r.fused = a + Math.max(0, b);
+    }
+    out.sort((x, y) => y.fused - x.fused);
+  }
   // never show the same text twice
   const seen = new Set();
   return out.filter((r) => { const k = hash(normalize(r.c.text)); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 60);
@@ -696,11 +1130,12 @@ function renderChips() {
     `<button class="chip" data-topic="" aria-pressed="${!currentTopic}">All topics</button>` +
     ts.map((t) => `<button class="chip" data-topic="${esc(t)}" aria-pressed="${currentTopic === t}">${esc(t)}</button>`).join('');
 }
-function renderSearch() {
+let searchToken = 0;
+async function renderSearch() {
   const q = $('q').value;
-  lastQuery = q;
+  lastQuery = q; const token = ++searchToken;
   $('clearQ').classList.toggle('hidden', !q);
-  renderChips();
+  renderChips(); renderBrainCard();
   const empty = $('searchEmpty'); empty.innerHTML = '';
   $('results').innerHTML = ''; $('summary').textContent = '';
   if (!docs.size) {
@@ -713,15 +1148,26 @@ function renderSearch() {
       `<p class="summary">Recently added</p><ul class="list">${recent.map((d) => `<li><button data-doc="${d.id}"><span class="name">${esc(d.title)}<span class="sub">${esc(docTopics(d.id).join(', '))}</span></span><span class="n">${plural(d.sections, 'section', 'sections')}</span></button></li>`).join('')}</ul>`;
     return;
   }
-  const res = runSearch(q);
+  let res = runSearch(q);
+  if (brain.state === 'ready' && vectors.size && q.trim().length > 2) {
+    paintResults(q, res, true);
+    const qv = await embed([q.trim()]);
+    if (token !== searchToken) return;
+    if (qv) res = runSearch(q, qv[0]);
+  }
+  paintResults(q, res, false);
+}
+function paintResults(q, res, provisional) {
+  const empty = $('searchEmpty'); empty.innerHTML = '';
   if (!res.length) {
+    if (provisional) { $('results').innerHTML = ''; $('summary').textContent = 'Searching by meaning…'; return; }
     empty.innerHTML = `<div class="empty"><h3>Nothing found for “${esc(q.trim())}”</h3><p>Try fewer or different words${currentTopic ? ', or search all topics' : ''}. If you haven’t added this yet, you can add it now.</p><div class="row">${currentTopic ? '<button class="btn quiet" data-alltopics>Search all topics</button>' : ''}<button class="btn quiet" data-go="add">Add knowledge</button></div></div>`;
     return;
   }
   const docCount = new Set(res.map((r) => r.c.docId)).size;
   $('summary').textContent = `${plural(res.length, 'section', 'sections')} in ${plural(docCount, 'document', 'documents')}`;
   $('results').innerHTML = res.map((r) =>
-    `<li class="result"><button data-chunk="${r.c.id}"><h3>${markText(r.c.heading, r.highlight)}</h3><p class="src">${sourceLine(r.c)}</p><p class="snip">${snippet(r.c.text, r.highlight)}</p></button></li>`).join('');
+    `<li class="result"><button data-chunk="${r.c.id}"><h3>${markText(r.c.heading, r.highlight)}</h3><p class="src">${sourceLine(r.c)}${r.meaning ? '<span class="tag meaning">Related in meaning</span>' : ''}</p><p class="snip">${snippet(r.c.text, r.highlight)}</p></button></li>`).join('');
 }
 
 /* Reader */
@@ -737,10 +1183,17 @@ function openChunk(id, from) {
   $('readerBody').innerHTML =
     `<h2>${esc(c.heading)}</h2><p class="src">From ${esc(d.title)}${c.page ? `, page ${c.page}` : ''}. Section ${i + 1} of ${list.length}.</p>` +
     `<div class="topicline"><span>Topic</span><input class="t" id="moveTopic" list="topicList" value="${esc(c.topic)}" aria-label="Topic of this section"><button class="btn quiet" id="moveBtn">Move</button></div>` +
-    `<div class="body">${body}</div>` +
+    `<div class="body">${body}</div>` + relatedHTML(c) +
     `<div class="pager"><button class="btn quiet" ${i > 0 ? `data-chunk="${list[i - 1].id}"` : 'disabled'}>‹ Previous</button><button class="btn quiet" ${i < list.length - 1 ? `data-chunk="${list[i + 1].id}"` : 'disabled'}>Next ›</button></div>` +
     `<button class="btn quiet" data-doc="${d.id}">See all sections of this document</button>`;
   show('reader');
+}
+
+function relatedHTML(c) {
+  const rel = (c.related || []).map((id) => chunks.get(id)).filter(Boolean);
+  if (!rel.length) return '';
+  return `<div class="related"><h3>Also in your library</h3><p class="small">The same knowledge, written elsewhere. Compare them, and keep or delete as you prefer.</p><ul class="list">${rel.map((r) =>
+    `<li><button data-chunk="${r.id}"><span class="name">${esc(baseHeading(r.heading))}<span class="sub">From ${esc(docs.get(r.docId)?.title || r.docTitle)} (${esc(r.topic)})</span></span><span class="n">›</span></button></li>`).join('')}</ul></div>`;
 }
 
 /* Library */
@@ -784,6 +1237,7 @@ async function renderLibrary() {
     ${ts.length ? `<p class="lead">${plural(docs.size, 'document', 'documents')} in ${plural(ts.length, 'topic', 'topics')}</p>
     <ul class="list">${ts.map(([t, s]) => `<li><button data-topic-open="${esc(t)}"><span class="name">${esc(t)}<span class="sub">${plural(s.sections, 'section', 'sections')} from ${plural(s.docs.size, 'document', 'documents')}</span></span><span class="n">›</span></button></li>`).join('')}</ul>`
     : `<div class="empty"><h3>No topics yet</h3><p>Topics appear here as you add documents and notes.</p><button class="btn" data-go="add">Add knowledge</button></div>`}
+    <div class="section-gap"><h2 class="title" style="font-size:21px">Smart features</h2><div data-brain-status>${brainStatusHTML()}</div></div>
     ${docs.size ? `<div class="section-gap"><h2 class="title" style="font-size:21px">Duplicates</h2>
     <p class="lead">Find knowledge that’s in your library more than once and keep only the first copy.</p>
     <button class="btn quiet" id="dupBtn">Find and remove duplicates</button></div>` : ''}
@@ -798,11 +1252,19 @@ async function renderLibrary() {
 let pending = [];
 const setStatus = (s) => { $('fileStatus').textContent = s; };
 
-function analyse(item) {
+async function analyse(item) {
   const m = getModel();
   const { sections, parts } = blocksToSections(item.blocks, item.title);
   item.sections = sections; item.parts = parts;
-  item.groups = autoTopics(sections, parts, item.title, m);
+  item.vectors = null; item.related = null;
+  if (brain.state === 'ready' && sections.length) {
+    setStatus(`Understanding ${item.name || item.title}…`);
+    item.vectors = await embed(sections.map((s) => meaningText(s.heading, s.text)));
+  }
+  if (item.vectors) {
+    item.groups = aiTopics(sections, item.vectors, item.title);
+    item.related = findRelated(item.vectors);
+  } else item.groups = autoTopics(sections, parts, item.title, m);
 }
 /* Mark each pending section as new / similar / same, comparing with the library and earlier pending files */
 function checkPendingDuplicates(list) {
@@ -810,25 +1272,43 @@ function checkPendingDuplicates(list) {
   const extra = { exact: new Map(), sh: new Map(), text: new Map() };
   for (const p of list) {
     if (p.error) continue;
-    p.dup = p.sections.map((s) => checkDuplicate(s.text, m, extra));
+    p.dup = p.sections.map((s) => {
+      const d = checkDuplicate(s.text, m, extra);
+      // mostly a duplicate, but with some new sentences: keep just those
+      if ((d.kind === 'same' || (d.kind === 'similar' && d.share >= 0.5)) && d.known && d.share < 0.98) {
+        const fresh = newSentences(s.text, d.known);
+        if (fresh.join(' ').length >= 50) return { kind: 'partial', ref: d.ref, text: fresh.join(' '), count: fresh.length };
+      }
+      if (d.kind === 'similar' && d.share >= 0.5) return { kind: 'same', ref: d.ref, share: d.share }; // mostly known, nothing new worth keeping
+      delete d.known; return d;
+    });
     p.sections.forEach((s, i) => {
       if (p.dup[i].kind === 'same') return;
-      const id = `pending:${p.key}:${i}`;
-      extra.exact.set(hash(normalize(s.text)), id); extra.text.set(id, s.text);
-      for (const h of shingles(s.text)) { const l = extra.sh.get(h); if (l) l.push(id); else extra.sh.set(h, [id]); }
+      const id = `pending:${p.key}:${i}`; const t = p.dup[i].kind === 'partial' ? p.dup[i].text : s.text;
+      extra.exact.set(hash(normalize(t)), id); extra.text.set(id, t);
+      for (const h of shingles(t)) { const l = extra.sh.get(h); if (l) l.push(id); else extra.sh.set(h, [id]); }
     });
   }
 }
 function dupSummary(p) {
-  const same = p.dup.filter((d) => d.kind === 'same'); const sim = p.dup.filter((d) => d.kind === 'similar');
+  const same = p.dup.filter((d) => d.kind === 'same'); const sim = p.dup.filter((d) => d.kind === 'similar'); const part = p.dup.filter((d) => d.kind === 'partial');
   const where = (arr) => [...new Set(arr.map((d) => refTitle(d.ref)).filter(Boolean))].slice(0, 3).map((t) => `“${t}”`).join(', ');
-  return { same: same.length, similar: sim.length, sameWhere: where(same), simWhere: where(sim), all: same.length === p.sections.length };
+  const rel = (p.related || []).filter((r, i) => r && r.length && p.dup[i].kind !== 'same');
+  const relDocs = new Map(); rel.forEach((r) => { const t = refTitle(r[0]); if (t) relDocs.set(t, (relDocs.get(t) || 0) + 1); });
+  return { same: same.length, similar: sim.length, partial: part.length, partialSentences: part.reduce((n, d) => n + d.count, 0),
+    sameWhere: where([...same, ...part]), simWhere: where(sim), all: same.length === p.sections.length,
+    related: rel.length, relWhere: [...relDocs.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([t]) => `“${t}”`).join(' and ') };
 }
 /* Sections to save, each with its topic; duplicates left out */
 function sectionsToSave(p) {
   const topicOf = new Map();
   p.groups.forEach((g) => g.sectionIdx.forEach((i) => topicOf.set(i, (g.name || '').trim() || 'General')));
-  return p.sections.map((s, i) => ({ ...s, topic: topicOf.get(i) || 'General' })).filter((_, i) => p.dup[i].kind !== 'same');
+  return p.sections.map((s, i) => {
+    const d = p.dup[i]; if (d.kind === 'same') return null;
+    const out = { ...s, topic: topicOf.get(i) || 'General', vector: p.vectors ? p.vectors[i] : null, related: (p.related && p.related[i]) || [] };
+    if (d.kind === 'partial') { out.text = d.text; out.heading = baseHeading(s.heading) + ' (new parts)'; out.vector = null; }
+    return out;
+  }).filter(Boolean);
 }
 
 /* Add: files */
@@ -843,7 +1323,7 @@ async function handleFiles(files) {
       const item = { key: uid(), title, type: r.type, blocks: r.blocks, warning: r.warning, name: file.name };
       setStatus(`Sorting ${file.name} into topics…`);
       await new Promise((res) => setTimeout(res, 0));
-      analyse(item);
+      await analyse(item);
       if (!item.sections.length) throw new Error('No text was found in this file.');
       pending.push(item);
     } catch (e) {
@@ -862,6 +1342,9 @@ function renderPending() {
     if (d.all) return `<div class="card warn"><strong>${esc(p.name)}</strong><p class="meta">Everything in this file is already in your library${d.sameWhere ? `, in ${esc(d.sameWhere)}` : ''}. It won’t be added again.</p><button class="btn quiet" data-drop="${p.key}">OK, remove</button></div>`;
     const notices = [];
     if (d.same) notices.push(`<p class="notice">${plural(d.same, 'section is', 'sections are')} already in your library${d.sameWhere ? ` (in ${esc(d.sameWhere)})` : ''} and will be skipped.</p>`);
+    if (p.vectors) notices.push(`<p class="small ai-note">Sorted by meaning</p>`);
+    if (d.partial) notices.push(`<p class="notice">${plural(d.partial, 'section was', 'sections were')} mostly in your library already. Only ${plural(d.partialSentences, 'new sentence', 'new sentences')} from ${d.partial === 1 ? 'it' : 'them'} will be kept.</p>`);
+    if (d.related) notices.push(`<p class="notice">${plural(d.related, 'section covers', 'sections cover')} the same knowledge as ${esc(d.relWhere || 'sections already in your library')}, in different words. ${d.related === 1 ? 'It' : 'They'} will be added and linked, so you can compare them later.</p>`);
     if (d.similar) notices.push(`<p class="notice">${plural(d.similar, 'section is', 'sections are')} similar to knowledge you already have${d.simWhere ? ` in ${esc(d.simWhere)}` : ''}. ${d.similar === 1 ? 'It' : 'They'} will be added, so check you need both.</p>`);
     const groups = p.groups.map((g, gi) => {
       const kept = g.sectionIdx.filter((i) => p.dup[i].kind !== 'same');
@@ -911,7 +1394,7 @@ async function saveNote() {
   if (!text) { toast('Write or paste something first'); return; }
   const title = $('noteTitle').value.trim() || text.split('\n')[0].replace(/^#+\s*/, '').slice(0, 60);
   const item = { key: uid(), title, type: 'note', blocks: textToBlocks(text) };
-  analyse(item); checkPendingDuplicates([item]);
+  await analyse(item); checkPendingDuplicates([item]);
   const d = dupSummary(item);
   if (d.all) { toast(`This is already in your library${d.sameWhere ? `, in ${d.sameWhere}` : ''}. Nothing new to add.`, 4500); return; }
   const chosen = $('noteTopic').value.trim();
@@ -924,7 +1407,9 @@ async function saveNote() {
     const topicsUsed = [...new Set(secs.map((s) => s.topic))];
     let msg = `Saved “${title}” in ${topicsUsed.join(', ')}`;
     if (d.same) msg += `. ${plural(d.same, 'part was', 'parts were')} already in your library and skipped`;
+    if (d.partial) msg += `. Only the new sentences were kept`;
     if (d.similar) msg += `. Similar knowledge exists in ${d.simWhere}`;
+    if (d.related) msg += `. Linked to related knowledge in ${d.relWhere}`;
     toast(msg, 5000);
   } catch (e) { toast('Saving failed: ' + (e.message || e)); }
 }
@@ -952,8 +1437,8 @@ async function cleanDuplicates() {
   if (!confirm(msg)) return;
   const emptiedIds = new Set(emptied.map((d) => d.id));
   const keepDocs = [...byDoc.keys()].filter((id) => !emptiedIds.has(id));
-  await write((D, C) => { remove.forEach((c) => C.delete(c.id)); emptiedIds.forEach((id) => D.delete(id)); });
-  remove.forEach((c) => { chunks.delete(c.id); index.discard(c.id); });
+  await write((D, C, V) => { remove.forEach((c) => { C.delete(c.id); V.delete(c.id); }); emptiedIds.forEach((id) => D.delete(id)); });
+  remove.forEach((c) => { chunks.delete(c.id); index.discard(c.id); vectors.delete(c.id); });
   emptiedIds.forEach((id) => docs.delete(id));
   const updated = keepDocs.map((id) => ({ ...docs.get(id), sections: docChunks(id).length, topic: docTopics(id)[0] }));
   if (updated.length) await write((D) => updated.forEach((d) => D.put(d)));
@@ -964,6 +1449,7 @@ async function cleanDuplicates() {
 
 /* Backup */
 async function exportBackup() {
+  // meaning fingerprints aren't included: Companion recreates them after a restore
   const data = { app: 'companion', format: 1, exported: new Date().toISOString(), docs: [...docs.values()], chunks: [...chunks.values()] };
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const name = `companion-backup-${new Date().toISOString().slice(0, 10)}.json`;
@@ -984,7 +1470,7 @@ async function importBackup(file) {
     const newChunks = data.chunks.filter((c) => ids.has(c.docId) && !chunks.has(c.id));
     await write((D, C) => { newDocs.forEach((d) => D.put(d)); newChunks.forEach((c) => C.put(c)); });
     newDocs.forEach((d) => docs.set(d.id, d)); newChunks.forEach((c) => { chunks.set(c.id, c); index.add(indexable(c)); });
-    refreshCounts(); renderLibrary(); persistStorage();
+    refreshCounts(); renderLibrary(); persistStorage(); learnLibrary();
     toast(newDocs.length ? `Restored ${plural(newDocs.length, 'document', 'documents')}` : 'Everything in that backup is already in your library');
   } catch (e) { toast('Restore failed: ' + (e.message || e), 4000); }
 }
@@ -1029,6 +1515,11 @@ document.addEventListener('click', async (e) => {
     case 'exportBtn': return exportBackup();
     case 'importBtn': return $('importInput').click();
     case 'dupBtn': return cleanDuplicates();
+    case 'brainOn': return startBrain(true);
+    case 'brainLater': pref.set('brainSnooze', String(Date.now() + 7 * 864e5)); return renderBrainCard();
+    case 'brainOff':
+      if (!confirm('Turn off smart features? Companion will go back to matching words. Your knowledge stays as it is.')) return;
+      pref.set('brain', 'off'); if (brain.worker) brain.worker.terminate(); brain.worker = null; brain.state = 'off'; return brainChanged();
     case 'moveBtn': {
       const c = chunks.get(readerChunk); const to = $('moveTopic').value.trim();
       if (!c || !to || to === c.topic) return;
@@ -1086,8 +1577,9 @@ $('fileInput').addEventListener('change', (e) => { const f = [...e.target.files]
 async function start() {
   try {
     db = await openDB();
-    const [ds, cs] = await Promise.all([getAll('docs'), getAll('chunks')]);
+    const [ds, cs, vs] = await Promise.all([getAll('docs'), getAll('chunks'), getAll('vectors')]);
     ds.forEach((d) => docs.set(d.id, d));
+    vs.forEach((x) => vectors.set(x.id, x.v instanceof Float32Array ? x.v : new Float32Array(x.v)));
     index = newIndex();
     if (cs.length) {
       $('summary').textContent = 'Getting your library ready…';
@@ -1108,9 +1600,10 @@ async function start() {
     setMode(true); show('add');
     toast('Shared text is ready. Check the topic and save it.');
   } else renderSearch();
+  if (pref.get('brain') === 'on') setTimeout(() => startBrain(false), 400);
 }
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') {
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').catch(() => {});
   navigator.serviceWorker.addEventListener('controllerchange', () => {
